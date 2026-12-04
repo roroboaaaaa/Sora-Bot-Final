@@ -3,6 +3,7 @@ import logging
 import re
 import secrets
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from aiogram import Bot
@@ -77,6 +78,32 @@ def fmt_duration(sec: int) -> str:
             parts.append(f"{sec // n} {name}")
             sec %= n
     return " و ".join(parts)
+
+
+TEHRAN = timezone(timedelta(hours=3, minutes=30))  # Iran dropped DST in 2022, so a fixed offset is exact
+
+
+def to_jalali(gy: int, gm: int, gd: int) -> tuple[int, int, int]:
+    """Gregorian -> Jalali (standard jdf arithmetic algorithm)."""
+    g_d_m = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    gy2 = gy + 1 if gm > 2 else gy
+    days = 355666 + 365 * gy + (gy2 + 3) // 4 - (gy2 + 99) // 100 + (gy2 + 399) // 400 + gd + g_d_m[gm - 1]
+    jy = -1595 + 33 * (days // 12053)
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        return jy, 1 + days // 31, 1 + days % 31
+    return jy, 7 + (days - 186) // 30, 1 + (days - 186) % 30
+
+
+def fmt_date(ts: int) -> str:
+    dt = datetime.fromtimestamp(ts, TEHRAN)
+    y, m, d = to_jalali(dt.year, dt.month, dt.day)
+    return f"{y}/{m:02}/{d:02} {dt:%H:%M}"
 
 
 def fmt_size(n: int) -> str:

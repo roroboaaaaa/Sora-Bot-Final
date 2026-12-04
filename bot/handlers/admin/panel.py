@@ -8,7 +8,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from bot import db
-from bot.handlers.admin.common import BACK, DURATION_HELP, HOME, S, admin_router, batches, home_kb, timer_kb
+from bot.handlers.admin.common import (BACK, DURATION_HELP, HOME, S, admin_router, batches, bc_drafts, home_kb,
+                                       timer_kb)
 from bot.utils import MAX_DELETE_AFTER, btn, fmt_duration, kb, parse_duration, show
 
 router = admin_router()
@@ -19,6 +20,7 @@ router = admin_router()
 async def home(ev: Message | CallbackQuery, state: FSMContext):
     await state.clear()
     batches.pop(ev.from_user.id, None)
+    bc_drafts.pop(ev.from_user.id, None)
     await show(ev, HOME, home_kb())
 
 
@@ -46,6 +48,7 @@ TOGGLES = {
     "force_join": "📣 جوین اجباری",
     "join_on_start": "🚪 جوین اجباری از /start",
     "protect_content": "🔒 ضد فوروارد/ذخیره",
+    "support": "📞 ارتباط با مدیریت",
     "maintenance": "🛠 حالت تعمیر",
 }
 
@@ -59,6 +62,7 @@ async def settings_view(ev):
             "• <b>جوین اجباری از /start</b>: علاوه بر دریافت فایل، برای استارت ربات هم عضویت لازم است.\n"
             "• <b>ضد فوروارد/ذخیره</b>: کاربر نمی‌تواند فایل را فوروارد یا در Saved Messages ذخیره کند. "
             "⚠️ با «ذخیره قبل از حذف» تداخل دارد.\n"
+            "• <b>ارتباط با مدیریت</b>: دکمه‌ی چت ناشناس با ادمین‌ها برای کاربران.\n"
             "• <b>حالت تعمیر</b>: ربات فقط به ادمین‌ها جواب می‌دهد.")
     await show(ev, text, kb(*rows))
 
@@ -111,6 +115,7 @@ TEXTS = {
     "deleted_text": ("🗑 پیام بعد از حذف", ""),
     "maintenance_text": ("🛠 پیام حالت تعمیر", ""),
     "banned_text": ("⛔️ پیام کاربر مسدود", ""),
+    "support_text": ("📞 پیام شروع گفتگو با مدیریت", ""),
 }
 
 

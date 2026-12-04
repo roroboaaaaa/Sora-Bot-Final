@@ -11,6 +11,7 @@ DEFAULTS = {
     "force_join": "1",
     "join_on_start": "0",
     "maintenance": "0",
+    "support": "1",
     "start_text": "سلام {name} 👋\nبه ربات خوش آمدی.\nبرای دریافت فایل، روی لینک‌های داخل کانال بزن.",
     "join_text": "🔐 برای دریافت فایل، اول در کانال‌های زیر عضو شو و بعد روی «✅ عضو شدم» بزن.",
     "notice_text": "⚠️ این فایل‌ها تا <b>{time}</b> دیگر به‌صورت خودکار پاک می‌شوند.\n"
@@ -18,6 +19,8 @@ DEFAULTS = {
     "deleted_text": "🗑 فایل‌ها پاک شدند.\nبرای دریافت دوباره روی دکمه زیر بزن.",
     "maintenance_text": "🛠 ربات در حال بروزرسانی است، کمی بعد دوباره تلاش کن.",
     "banned_text": "⛔️ دسترسی شما به ربات مسدود شده است.",
+    "support_text": "📞 پیامت را برای مدیریت بنویس (متن، عکس، ویس یا فایل).\n"
+                    "هر وقت خواستی، با «❌ پایان گفتگو» خارج شو.",
 }
 
 SCHEMA = """
@@ -31,7 +34,7 @@ CREATE TABLE IF NOT EXISTS channels(chat_id INTEGER PRIMARY KEY, title TEXT, lin
 CREATE TABLE IF NOT EXISTS bundles(
     code TEXT PRIMARY KEY, title TEXT NOT NULL, created_by INTEGER, created_at INTEGER NOT NULL,
     delete_after INTEGER, protect INTEGER, active INTEGER NOT NULL DEFAULT 1,
-    downloads INTEGER NOT NULL DEFAULT 0);
+    downloads INTEGER NOT NULL DEFAULT 0, password TEXT, max_downloads INTEGER);
 CREATE TABLE IF NOT EXISTS items(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT NOT NULL REFERENCES bundles(code) ON DELETE CASCADE,
@@ -44,7 +47,12 @@ CREATE TABLE IF NOT EXISTS pending_deletes(
     chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, delete_at INTEGER NOT NULL,
     notice_code TEXT);
 CREATE INDEX IF NOT EXISTS pd_at ON pending_deletes(delete_at);
+CREATE TABLE IF NOT EXISTS support_msgs(
+    admin_chat INTEGER NOT NULL, message_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+    PRIMARY KEY(admin_chat, message_id));
 """
+# columns added after the first release: (table, column, type)
+MIGRATIONS = [("bundles", "password", "TEXT"), ("bundles", "max_downloads", "INTEGER")]
 
 _db: aiosqlite.Connection
 _settings: dict[str, str] = {}
@@ -63,6 +71,9 @@ async def init():
     await _db.execute("PRAGMA journal_mode=WAL")
     await _db.execute("PRAGMA foreign_keys=ON")
     await _db.executescript(SCHEMA)
+    for table, col, typ in MIGRATIONS:
+        if col not in {r["name"] for r in await _all(f"PRAGMA table_info({table})")}:
+            await _db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     await _db.commit()
     _settings.update({r["key"]: r["value"] for r in await _all("SELECT * FROM settings")})
     _admins.update(r["id"] for r in await _all("SELECT id FROM admins"))
@@ -115,6 +126,10 @@ def is_admin(uid: int) -> bool:
 
 def list_admins() -> list[int]:
     return sorted(_admins)
+
+
+def all_admin_ids() -> set[int]:
+    return OWNER_IDS | _admins
 
 
 async def add_admin(uid: int):
@@ -182,7 +197,7 @@ async def stats():
 
 
 # ---------- bundles (one link = one bundle of 1..n items) ----------
-BUNDLE_FIELDS = {"title", "delete_after", "protect", "active"}
+BUNDLE_FIELDS = {"title", "delete_after", "protect", "active", "password", "max_downloads"}
 
 
 async def create_bundle(code: str, title: str, by: int, items: list[dict]):
@@ -239,6 +254,10 @@ async def log_download(code: str, uid: int):
     await _db.commit()
 
 
+async def has_downloaded(code: str, uid: int) -> bool:
+    return await _one("SELECT 1 FROM downloads WHERE code=? AND user_id=?", code, uid) is not None
+
+
 async def unique_downloads(code: str) -> int:
     return (await _one("SELECT COUNT(*) n FROM downloads WHERE code=?", code))["n"]
 
@@ -269,6 +288,17 @@ async def due_deletes():
 
 async def clear_deletes(rowids: list[int]):
     await _run(f"DELETE FROM pending_deletes WHERE rowid IN ({','.join('?' * len(rowids))})", *rowids)
+
+
+# ---------- support chat: which admin-side message belongs to which user ----------
+async def save_support_msgs(rows: list[tuple]):
+    await _db.executemany("INSERT OR REPLACE INTO support_msgs VALUES(?,?,?)", rows)
+    await _db.commit()
+
+
+async def support_target(admin_chat: int, message_id: int) -> int | None:
+    row = await _one("SELECT user_id FROM support_msgs WHERE admin_chat=? AND message_id=?", admin_chat, message_id)
+    return row["user_id"] if row else None
 
 
 # ---------- backup ----------

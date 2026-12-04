@@ -23,10 +23,14 @@ class S(StatesGroup):
     user_find = State()
     admin_add = State()
     broadcast = State()
+    bundle_pass = State()
+    bundle_cap = State()
+    reply = State()
 
 
-# batch uploads per admin; a plain dict (not FSM data) so album parts arriving concurrently don't race
+# per-admin drafts; plain dicts (not FSM data) so album parts arriving concurrently don't race
 batches: dict[int, list] = {}
+bc_drafts: dict[int, list[int]] = {}
 
 HOME = "🎛 <b>پنل مدیریت</b>\n\nبرای ساخت لینک، کافیه فایل (یا آلبوم) رو همینجا بفرستی."
 BACK = btn("🔙 بازگشت", "a:home")
@@ -34,7 +38,7 @@ BACK = btn("🔙 بازگشت", "a:home")
 
 def home_kb():
     return kb(
-        [btn("📊 آمار", "a:stats"), btn("📢 ارسال همگانی", "a:bc")],
+        [btn("📊 آمار", "a:stats"), btn("📢 تبلیغ / ارسال همگانی", "a:bc")],
         [btn("📁 فایل‌ها", "a:files:0"), btn("📦 آپلود گروهی", "a:batch")],
         [btn("📣 جوین اجباری", "a:ch"), btn("⚙️ تنظیمات", "a:set")],
         [btn("📝 متن‌ها", "a:txt"), btn("👥 کاربران", "a:users")],

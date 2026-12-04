@@ -1,7 +1,6 @@
 import asyncio
 import html
 from contextlib import suppress
-from datetime import datetime
 
 from aiogram import Bot, F
 from aiogram.exceptions import TelegramAPIError
@@ -11,7 +10,7 @@ from aiogram.types import CallbackQuery, Message, ReactionTypeEmoji
 
 from bot import db
 from bot.handlers.admin.common import BACK, DURATION_HELP, S, admin_router, batches, timer_kb
-from bot.utils import (MAX_DELETE_AFTER, btn, deep_link, extract_item, fmt_duration, fmt_size, kb, new_code,
+from bot.utils import (MAX_DELETE_AFTER, ascii_digits, btn, deep_link, extract_item, fmt_date, fmt_duration, fmt_size, kb, new_code,
                        parse_duration, send_item, share_url, show)
 
 router = admin_router()
@@ -90,7 +89,8 @@ async def batch_done(c: CallbackQuery, state: FSMContext):
 async def render_list(ev, page: int, search: str | None = None):
     total = await db.count_bundles(search)
     bundles = await db.list_bundles(page * PAGE, PAGE, search)
-    rows = [[btn(f"{'🟢' if b['active'] else '🔴'} {b['title'][:40]} · ⬇️{b['downloads']}", f"b:{b['code']}")]
+    rows = [[btn(f"{'🟢' if b['active'] else '🔴'}{'🔑' if b['password'] else ''} {b['title'][:40]} · ⬇️{b['downloads']}",
+                 f"b:{b['code']}")]
             for b in bundles]
     if not search:
         nav = []
@@ -135,17 +135,23 @@ async def bundle_view(ev, code: str):
     size = sum(i["file_size"] or 0 for i in items)
     timer = "پیش‌فرض" if b["delete_after"] is None else fmt_duration(b["delete_after"])
     protect = PROTECT_NAMES[b["protect"]]
+    uniq = await db.unique_downloads(code)
+    cap = f"{uniq} از {b['max_downloads']}" if b["max_downloads"] else "نامحدود"
+    pw = f"<code>{html.escape(b['password'])}</code>" if b["password"] else "ندارد"
     text = (f"📄 <b>{html.escape(b['title'])}</b>\n\n"
             f"🔗 <code>{deep_link(code)}</code>\n\n"
             f"🗂 تعداد: {len(items)}   💾 حجم: {fmt_size(size)}\n"
-            f"⬇️ دریافت: {b['downloads']}   👤 یکتا: {await db.unique_downloads(code)}\n"
+            f"⬇️ دریافت: {b['downloads']}   👤 یکتا: {uniq}\n"
+            f"🎯 سقف دریافت: {cap}\n"
+            f"🔑 رمز: {pw}\n"
             f"⏱ زمان حذف: {timer}\n"
             f"🔒 ضد فوروارد: {protect}\n"
-            f"📅 ساخت: {datetime.fromtimestamp(b['created_at']):%Y-%m-%d %H:%M}\n"
+            f"📅 ساخت: {fmt_date(b['created_at'])}\n"
             f"وضعیت: {'🟢 فعال' if b['active'] else '🔴 غیرفعال'}")
     await show(ev, text, kb(
         [btn("👁 پیش‌نمایش", f"bp:{code}"), btn("✏️ تغییر نام", f"bn:{code}")],
         [btn("⏱ زمان حذف", f"bt:{code}"), btn(f"🔒 ضد فوروارد: {protect}", f"bpr:{code}")],
+        [btn("🔑 رمز", f"bpw:{code}"), btn("🎯 سقف دریافت", f"bcap:{code}")],
         [btn("🔴 غیرفعال کن" if b["active"] else "🟢 فعال کن", f"ba:{code}"), btn("🗑 حذف", f"bd:{code}")],
         [btn("📤 اشتراک لینک", url=share_url(code))],
         [btn("🔙 لیست", "a:files:0")],
@@ -235,4 +241,62 @@ async def bundle_timer_custom(m: Message, state: FSMContext):
     code = (await state.get_data())["code"]
     await state.clear()
     await db.update_bundle(code, delete_after=sec)
+    await bundle_view(m, code)
+
+
+# ---------- password / download cap ----------
+@router.callback_query(F.data.startswith("bpw:"))
+async def bundle_password_ask(c: CallbackQuery, state: FSMContext):
+    code = c.data[4:]
+    await state.set_state(S.bundle_pass)
+    await state.update_data(code=code)
+    await show(c, "🔑 رمز جدید این لینک را بفرست (حداکثر ۶۴ کاراکتر).\n"
+                  "کاربری که قبلا این لینک را گرفته، دوباره رمز نمی‌خواهد.",
+               kb([btn("🗑 حذف رمز", f"bpwx:{code}")], [btn("❌ لغو", f"b:{code}")]))
+
+
+@router.callback_query(F.data.startswith("bpwx:"))
+async def bundle_password_remove(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    code = c.data[5:]
+    await db.update_bundle(code, password=None)
+    await bundle_view(c, code)
+
+
+@router.message(S.bundle_pass, F.text)
+async def bundle_password_set(m: Message, state: FSMContext):
+    if len(m.text) > 64:
+        return await m.reply("❌ حداکثر ۶۴ کاراکتر.")
+    code = (await state.get_data())["code"]
+    await state.clear()
+    await db.update_bundle(code, password=m.text.strip())
+    await bundle_view(m, code)
+
+
+@router.callback_query(F.data.startswith("bcap:"))
+async def bundle_cap_ask(c: CallbackQuery, state: FSMContext):
+    code = c.data[5:]
+    await state.set_state(S.bundle_cap)
+    await state.update_data(code=code)
+    await show(c, "🎯 حداکثر چند <b>کاربر</b> بتوانند این لینک را بگیرند؟ عدد بفرست (0 = نامحدود).\n"
+                  "کسی که قبلا گرفته، با دریافت دوباره از ظرفیت کم نمی‌کند.",
+               kb([btn("♾ نامحدود", f"bcapx:{code}")], [btn("❌ لغو", f"b:{code}")]))
+
+
+@router.callback_query(F.data.startswith("bcapx:"))
+async def bundle_cap_remove(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    code = c.data[6:]
+    await db.update_bundle(code, max_downloads=None)
+    await bundle_view(c, code)
+
+
+@router.message(S.bundle_cap, F.text)
+async def bundle_cap_set(m: Message, state: FSMContext):
+    n = ascii_digits(m.text.strip())
+    if not n.isdigit():
+        return await m.reply("❌ فقط عدد بفرست.")
+    code = (await state.get_data())["code"]
+    await state.clear()
+    await db.update_bundle(code, max_downloads=int(n) or None)
     await bundle_view(m, code)

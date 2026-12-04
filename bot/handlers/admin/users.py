@@ -10,13 +10,9 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from bot import db
 from bot.config import OWNER_IDS
 from bot.handlers.admin.common import BACK, S, admin_router
-from bot.utils import ascii_digits, btn, kb, show
+from bot.utils import ascii_digits, btn, fmt_date, kb, show
 
 router = admin_router()
-
-
-def _ts(t: int) -> str:
-    return f"{datetime.fromtimestamp(t):%Y-%m-%d %H:%M}"
 
 
 # ---------- users ----------
@@ -40,7 +36,7 @@ async def user_view(ev, u):
     text = (f"👤 <b>{html.escape(u['first_name'] or '')}</b>\n"
             f"🆔 <code>{u['id']}</code>\n"
             f"یوزرنیم: {'@' + u['username'] if u['username'] else '—'}\n"
-            f"عضویت: {_ts(u['joined_at'])}\nآخرین فعالیت: {_ts(u['last_seen'])}\nوضعیت: {status}")
+            f"عضویت: {fmt_date(u['joined_at'])}\nآخرین فعالیت: {fmt_date(u['last_seen'])}\nوضعیت: {status}")
     await show(ev, text, kb([btn("✅ رفع مسدودی" if u["banned"] else "🚫 مسدود کن", f"u:b:{u['id']}")],
                             [btn("🔙 کاربران", "a:users")]))
 
@@ -80,7 +76,7 @@ async def users_export(c: CallbackQuery):
     w = csv.writer(buf)
     w.writerow(["id", "first_name", "username", "joined_at", "last_seen", "banned", "blocked"])
     for u in await db.all_users():
-        w.writerow([u["id"], u["first_name"], u["username"], _ts(u["joined_at"]), _ts(u["last_seen"]),
+        w.writerow([u["id"], u["first_name"], u["username"], fmt_date(u["joined_at"]), fmt_date(u["last_seen"]),
                     u["banned"], u["blocked"]])
     data = buf.getvalue().encode("utf-8-sig")  # BOM so Excel shows Persian names correctly
     await c.message.answer_document(BufferedInputFile(data, f"users-{datetime.now():%Y%m%d}.csv"))
