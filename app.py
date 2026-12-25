@@ -1,7 +1,7 @@
 import os
+import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import subprocess
-import threading
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
